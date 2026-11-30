@@ -346,6 +346,7 @@ end })
 local ITEM_QUESTS = { [190] = { 960 }, [191] = { 961, 962 }, [192] = { 963 }, [193] = { 964 }, [180] = { 950 }, [181] = { 951 }, [182] = { 952 }, [183] = { 953 }, [161] = { 935 }, [102] = { 902 }, [122] = { 930 }, [123] = { 931, 932 }, [124] = { 933, 934 }, [125] = { 930 }, [126] = { 930 } }
 local OTHER_FACTION = { [934] = true }
 local ITEM_STARTS = {}   -- [itemID] = the quest Questie says the item starts
+QUEST_SOURCE, QUEST_NEEDS = {}, {}   -- [questID] = the item it gives you at the start / { items its hand-in needs }
 local questieModules = {
   QuestieDB = {
     QueryItemSingle = function(id, key)
@@ -355,6 +356,8 @@ local questieModules = {
     QueryQuestSingle = function(id, key)
       if key == "requiredRaces" then return OTHER_FACTION[id] and "theirs" or nil end
       if key == "objectives" and id == 953 then return { nil, nil, { { 183, "Item183" } } } end
+      if key == "sourceItemId" then return QUEST_SOURCE[id] end
+      if key == "requiredSourceItems" then return QUEST_NEEDS[id] end
     end,
   },
   QuestiePlayer = {
@@ -705,7 +708,7 @@ local EXPECT = {
   [116] = "vendor/cheap", [117] = "auction/costly", [118] = "auction/costly", [119] = "quest/costly", [120] = "keep/costly",
   [2901] = "nil", [121] = "nil", [122] = "free/done", [123] = "quest/held", [124] = "free/done", [125] = "vendor/leftover",
   [126] = "keep/nosale", [127] = "free/done", [170] = "vendor/cheap", [171] = "keep/nosale", [172] = "auction/unsellable",
-  [173] = "keep/useup", [180] = "free/done", [181] = "quest/held", [182] = "quest/held", [183] = "quest/held",
+  [173] = "keep/useup", [180] = "quest/held", [181] = "quest/held", [182] = "quest/held", [183] = "quest/held",
   [190] = "auction/unsellable", [191] = "quest/held", [192] = "quest/held", [193] = "quest/held", [130] = "auction/costly", [131] = "disenchant/dust", [132] = "vendor/boundsell", [133] = "vendor/nodust",
   [140] = "vendor/cheap", [141] = "quest/stale", [142] = "vendor/cheap", [143] = "nil", [144] = "vendor/cheap",
   [145] = "disenchant/dust", [160] = "quest/held", [161] = "quest/held", [162] = "quest/held",
@@ -728,7 +731,7 @@ local LABEL = {
   [160] = "the game's own quest item, unknown to RestedXP and Questie", [161] = "item Questie ties to an open quest",
   [162] = "item that starts a quest not yet done", [170] = "trade good in the reagent bag",
   [171] = "soulbound book vendors don't buy", [172] = "unsellable item worth auctioning", [173] = "soulbound potion",
-  [180] = "tool of a complete quest whose hand-in doesn't take it", [181] = "collect objective of a complete quest",
+  [180] = "item of a complete quest that isn't one of its objectives", [181] = "collect objective of a complete quest",
   [182] = "item of a complete quest with unreadable objectives", [183] = "item only Questie lists as an objective",
   [190] = "leftover vendors don't buy that sells at auction", [191] = "item RestedXP is done with but another quest needs",
   [192] = "soulbound gear an open quest wants", [193] = "tradeable quest item that is cheap to buy",
@@ -748,8 +751,8 @@ Check("an item another quest still needs says so, whatever RestedXP's quest", ns
   == "A quest you haven't finished needs it." and ns.Check(191).questDone == nil and ns.Check(191).by == nil, ns.Check(191).questNote)
 Check("a cheap tradeable quest item is kept, not weighed against its price", ns.Explain(ns.Check(193), ns.Money)
   == "A quest you haven't finished needs it.", ns.Explain(ns.Check(193), ns.Money))
-Check("a complete quest's tool says why it can go", ns.Explain(ns.Check(180), ns.Money)
-  == "A leftover: its quest is complete, and handing it in doesn't take this item (says Questie). Vendors don't buy it.",
+Check("a complete quest's item that is no objective is kept till the hand-in: it may be wanted there (a letter to deliver)",
+  ns.Check(180).questNote == "Its quest is complete: hand it in, and this item goes with it." and ns.Check(180).questDone == nil,
   ns.Explain(ns.Check(180), ns.Money))
 Check("...and its collect objective says to hand the quest in", ns.Check(181).questNote
   == "Its quest is complete: hand it in, and this item goes with it." and ns.Check(183).questNote == ns.Check(181).questNote
@@ -1191,9 +1194,9 @@ results[#results + 1] = "INFO  /smooth:\n        " .. table.concat(printed, "\n 
 local listed = table.concat(printed, "\n")
 Check("/smooth lists what to vendor or delete, and only that", listed:find("Item111", 1, true) ~= nil and listed:find("Item100", 1, true) ~= nil
   and listed:find("Item122", 1, true) ~= nil and listed:find("Item101", 1, true) == nil and listed:find("Item112", 1, true) == nil
-  and listed:find("Item2901", 1, true) == nil and listed:find("Item131", 1, true) == nil and listed:find("Item140", 1, true) ~= nil and listed:find("Item170", 1, true) ~= nil and listed:find("Item180", 1, true) ~= nil and #printed == 21, #printed)
+  and listed:find("Item2901", 1, true) == nil and listed:find("Item131", 1, true) == nil and listed:find("Item140", 1, true) ~= nil and listed:find("Item170", 1, true) ~= nil and listed:find("Item180", 1, true) == nil and #printed == 20, #printed)
 Check("...with what vendoring pays and how many others there are", printed[#printed - 1]:find("pays 24s 44c", 1, true) ~= nil
-  and printed[#printed]:find("/smooth all also lists the 29", 1, true) ~= nil, printed[#printed - 1])
+  and printed[#printed]:find("/smooth all also lists the 30", 1, true) ~= nil, printed[#printed])
 printed = {}
 SlashCmdList.SMOOTHBRAIN("all")
 Check("/smooth all lists every item judged", #printed == 49, #printed)
@@ -2231,6 +2234,29 @@ Check("handing it in: judged like any other item again", Verdict(100) == "vendor
 DONE[932] = true
 Fire("QUEST_TURNED_IN", 932)
 Check("finishing an item's last open quest makes it a leftover", Verdict(123) == "free/done")
+-- Reported on CurseForge: a quest complete but not handed in, and the item its
+-- hand-in needs called safe to delete. Questie's record of a quest in the log
+-- says what it gave you, or needs, beyond its objectives.
+QUEST_SOURCE[906] = 123
+Fire("QUEST_LOG_UPDATE") RunTimers()
+Check("an item a quest in your log gave you (a letter to deliver) is kept, whatever else says its quests are done",
+  Verdict(123) == "quest/held" and ns.Check(123).questNote == "A quest in your log asks for it.", Verdict(123))
+QUEST_SOURCE[906], QUEST_NEEDS[906] = nil, { 123 }
+Fire("QUEST_LOG_UPDATE") RunTimers()
+Check("...and one its hand-in needs", Verdict(123) == "quest/held", Verdict(123))
+QUEST_NEEDS[906] = nil
+Fire("QUEST_LOG_UPDATE") RunTimers()
+Check("...a leftover again once no quest in the log has it on record", Verdict(123) == "free/done", Verdict(123))
+DONE[932] = nil
+ON[932] = true
+Fire("QUEST_ACCEPTED", 1, 1)
+READY[932] = true
+Fire("QUEST_LOG_UPDATE") RunTimers()
+Check("an item of a quest in your log that is complete is kept until you hand it in, objective or not",
+  Verdict(123) == "quest/held" and ns.Check(123).questNote == "Its quest is complete: hand it in, and this item goes with it.", Verdict(123))
+ON[932], READY[932], DONE[932] = nil, nil, true
+Fire("QUEST_TURNED_IN", 932)
+Check("...and is a leftover once it is handed in", Verdict(123) == "free/done", Verdict(123))
 DONE[936] = true
 Fire("QUEST_TURNED_IN", 936)
 Check("...but not finishing the quest an item starts: still in your bags after that, it may be for the next quest",

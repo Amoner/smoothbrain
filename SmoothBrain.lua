@@ -261,41 +261,15 @@ local function QuestReady(questID)
   return IsQuestComplete ~= nil and IsQuestComplete(questID) == true
 end
 
--- Whether handing a quest in takes the item: it is one of the quest's "collect"
--- objectives, by the game's own list or Questie's. Deleting such an item
--- un-completes the quest, so when it can't be told, the answer is yes.
-local function TakenAtHandIn(db, questID, itemID, itemName)
-  local objectives = C_QuestLog and C_QuestLog.GetQuestObjectives and C_QuestLog.GetQuestObjectives(questID)
-  if type(objectives) ~= "table" or type(itemName) ~= "string" or itemName == "" then
-    return true
-  end
-  for _, objective in pairs(objectives) do
-    if type(objective) == "table" and objective.type == "item" and type(objective.text) == "string"
-      and objective.text:find(itemName, 1, true) then
-      return true
-    end
-  end
-  local ok, listed = pcall(db.QueryQuestSingle, questID, "objectives")
-  if not ok then
-    return true
-  end
-  local items = type(listed) == "table" and listed[3]
-  for _, entry in pairs(type(items) == "table" and items or {}) do
-    if type(entry) == "table" and entry[1] == itemID then
-      return true
-    end
-  end
-  return false
-end
-
 -- true when Questie lists quests for the item and every one this character
--- can take is finished with it; false when one still needs it (or can be
--- repeated); nil when Questie has nothing on it. A quest is finished with the
--- item once it is handed in, or once it is complete and the hand-in doesn't
--- take the item (second value "ready"). When a complete quest's hand-in does
--- take it, the second value is "handin". The third value is true when the
--- item is one that starts a quest.
-local function QuestsAllDone(itemID, itemName)
+-- can take is handed in; false when one still needs it (or can be repeated);
+-- nil when Questie has nothing on it. A quest in your log is never finished
+-- with its items, complete or not: a complete quest may still want one at the
+-- hand-in that is no objective of it (a letter to deliver, an item it gave you
+-- at the start), and deleting that loses the quest (reported on CurseForge,
+-- 2026-11-28). When such a quest is complete, the second value is "handin".
+-- The third value is true when the item is one that starts a quest.
+local function QuestsAllDone(itemID)
   local db, player = Questie()
   if not db then
     return nil, player == true and "wait" or nil   -- "wait": Questie is still starting
@@ -312,7 +286,7 @@ local function QuestsAllDone(itemID, itemName)
   if starter then
     quests[#quests + 1] = starts
   end
-  local mine, ready = 0, false
+  local mine = 0
   for _, questID in ipairs(quests) do
     if type(questID) == "number" then
       local forMe = true
@@ -324,13 +298,10 @@ local function QuestsAllDone(itemID, itemName)
       end
       if forMe then
         mine = mine + 1
-        if OnQuest(questID) or not QuestDone(questID) then
-          if not (OnQuest(questID) and QuestReady(questID)) then
-            return false
-          elseif TakenAtHandIn(db, questID, itemID, itemName) then
-            return false, "handin"
-          end
-          ready = true   -- only a tool for a quest that is now complete
+        if OnQuest(questID) then
+          return false, QuestReady(questID) and "handin" or nil
+        elseif not QuestDone(questID) then
+          return false
         end
       end
     end
@@ -338,7 +309,7 @@ local function QuestsAllDone(itemID, itemName)
   if mine == 0 then
     return nil, nil, starter
   end
-  return true, ready and "ready" or nil, starter
+  return true, nil, starter
 end
 
 ---------------------------------------------------------------------------
@@ -363,7 +334,29 @@ local function ObjectiveItem(text)
   return name and name:match("^%s*(.-)%s*$") or nil
 end
 
-local function ReadQuest(log, questID, index)
+-- Items a quest gives you at the start or needs beyond its objectives, by
+-- Questie's record (`sourceItemId`, `requiredSourceItems`): a letter to
+-- deliver is no objective, yet the quest can't be handed in without it.
+local function QuestItems(log, db, questID)
+  local function Note(itemID)
+    if type(itemID) == "number" and itemID > 0 then
+      log.ids[itemID] = log.ids[itemID] or questID
+    end
+  end
+  local ok, source = pcall(db.QueryQuestSingle, questID, "sourceItemId")
+  Note(ok and source)
+  local okNeeds, needs = pcall(db.QueryQuestSingle, questID, "requiredSourceItems")
+  if okNeeds and type(needs) == "table" then
+    for _, itemID in pairs(needs) do
+      Note(itemID)
+    end
+  end
+end
+
+local function ReadQuest(log, questID, index, db)
+  if db then
+    QuestItems(log, db, questID)
+  end
   local objectives = C_QuestLog and C_QuestLog.GetQuestObjectives and C_QuestLog.GetQuestObjectives(questID)
   if type(objectives) ~= "table" then
     objectives = {}   -- an older client: the lines are asked for by the quest's place in the log
@@ -391,8 +384,11 @@ local function QuestLog()
   if questLog then
     return questLog
   end
-  local log = { names = {}, loose = {}, unsure = false }
+  local log = { names = {}, loose = {}, ids = {}, unsure = false }
   local parts = {}   -- everything a verdict can hang on, for the signature
+  local db, starting = Questie()
+  -- Questie still starting: the log is read again once it is ready (LogWants).
+  log.questieLater = db == nil and starting == true
   local ok = pcall(function()
     local GetInfo = C_QuestLog and C_QuestLog.GetInfo
     local seen = 0
@@ -416,7 +412,7 @@ local function QuestLog()
       if not header and type(questID) == "number" and questID > 0 then
         seen = seen + 1
         parts[#parts + 1] = questID .. (QuestReady(questID) and "!" or "")   -- "!": complete, waiting to be handed in
-        ReadQuest(log, questID, index)
+        ReadQuest(log, questID, index, db)
       end
     end
     -- Quests under a folded header are counted by the game but can't be read.
@@ -438,18 +434,27 @@ local function QuestLog()
   for _, entry in ipairs(log.loose) do
     parts[#parts + 1] = entry[1] .. "=" .. entry[2]
   end
+  for itemID, questID in pairs(log.ids) do
+    parts[#parts + 1] = "#" .. itemID .. "=" .. questID
+  end
   table.sort(parts)
   log.signature = table.concat(parts, "|") .. (log.unsure and "|?" or "")
   questLog, builtSignature = log, log.signature
   return log
 end
 
--- The quest in your log that asks for an item of this name, if one does.
-local function LogWants(itemName)
+-- The quest in your log that asks for this item, if one does.
+local function LogWants(itemName, itemID)
+  if questLog and questLog.questieLater and Questie() then
+    questLog = nil   -- Questie is ready now: read again, with what it knows
+  end
+  local log = QuestLog()
+  if itemID and log.ids[itemID] then
+    return log.ids[itemID]
+  end
   if type(itemName) ~= "string" or itemName == "" then
     return nil
   end
-  local log = QuestLog()
   if log.names[itemName] then
     return log.names[itemName]
   end
@@ -956,7 +961,7 @@ local function Judge(itemID, mine)
   -- Before anything else, your quest log: an item one of your quests asks for
   -- is kept, whatever RestedXP, Questie or its price say. They only know the
   -- quests they have on record, and an item can go on to a quest they don't.
-  local wanted = LogWants(name)
+  local wanted = LogWants(name, itemID)
   if wanted then
     quest, hold, questDone, by = true, true, false, nil
     local ready = QuestReady(wanted)
@@ -971,7 +976,7 @@ local function Judge(itemID, mine)
     end
     local questItem = classID == QUEST_ITEM or bindType == BIND_QUEST or flagged
     if questItem or starts or sellPrice <= 0 or bound or questDone then
-      local done, detail, starter = QuestsAllDone(itemID, name)   -- true, false, or nil when Questie has nothing on it
+      local done, detail, starter = QuestsAllDone(itemID)   -- true, false, or nil when Questie has nothing on it
       unsettled = detail == "wait"                                 -- Questie is still starting: ask again later
       if starts and not QuestDone(starts) then
         done = false
@@ -995,7 +1000,6 @@ local function Judge(itemID, mine)
         if not questDone then
           questDone, by = true, "Questie"
         end
-        doneNote = detail == "ready" and "its quest is complete, and handing it in doesn't take this item" or nil
       elseif done == nil and questItem and not questDone then
         quest, hold, questNote = true, true, "It is a quest item."
       end

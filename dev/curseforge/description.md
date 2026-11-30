@@ -2,13 +2,13 @@
 
 For World of Warcraft: Forever.
 
+## New in 2.12
+
+- **Fixed: an item a quest gave you could be marked safe to delete before you handed the quest in.** Letters, packages and other things a quest hands you to deliver are now kept until the quest is turned in, even once it shows as complete. Any item tied to a quest in your log waits for the hand-in.
+
 ## New in 2.11
 
 - **All three prices and the verdict in one block.** Sell Price, Auction Price and Disenchant sit together where the game shows the sell price, each with its bag-slot marker, followed by the verdict. The price the verdict went by gets a pointer and the others are dimmed, so the answer is easy to find in a crowded tooltip. `/smooth pricelines off` turns it off.
-
-## New in 2.10
-
-- **An arrow to the nearest vendor.** While you carry something to vendor, a small gold arrow points at the nearest vendor in your zone, turning as you turn, with the distance under it. Drag it next to your bags. `/smooth vendor` names the vendor in chat. Needs Questie.
 
 ## The seven markers
 

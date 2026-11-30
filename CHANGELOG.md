@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.12
+
+- **Fixed: an item a quest gave you could be marked safe to delete before
+  you handed the quest in.** Once a quest showed as complete, any item of
+  it that wasn't one of its objectives counted as a leftover. That rule was
+  meant for tools a quest lends you, but it also caught letters, packages
+  and other things a quest gives you to deliver. Now every item tied to a
+  quest in your log is kept until you hand that quest in, complete or not.
+- Smooth Brain also reads, from Questie, the item each quest in your log
+  gave you and any items its hand-in needs, and keeps those too.
+
 ## 2.11
 
 - **New: the verdict and all three prices in one block near the top of the
